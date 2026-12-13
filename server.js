@@ -37,16 +37,18 @@ let db;
 function dbVazio() {
   return { seq: { nossoNumero: 1000 }, condominios: [], unidades: [], boletos: [], webhooks: [], entregas: [], idempotencia: {} };
 }
+// Com DATABASE_URL (Postgres do Neon) os dados sobrevivem a reinício e deploy; sem ela, arquivo data/db.json.
+const banco = process.env.DATABASE_URL ? require('./lib/armazenamento').criarArmazenamentoNeon(process.env.DATABASE_URL) : null;
 function salvar() {
+  if (banco) return void banco.gravar(db);
   fs.mkdirSync(path.dirname(CFG.arquivoDb), { recursive: true });
   fs.writeFileSync(CFG.arquivoDb, JSON.stringify(db, null, 2));
 }
-function carregar() {
-  if (fs.existsSync(CFG.arquivoDb)) {
-    db = { ...dbVazio(), ...JSON.parse(fs.readFileSync(CFG.arquivoDb, 'utf8')) };
-  } else {
-    semear();
-  }
+async function carregar() {
+  const salvo = banco ? await banco.carregar() : fs.existsSync(CFG.arquivoDb) ? JSON.parse(fs.readFileSync(CFG.arquivoDb, 'utf8')) : null;
+  if (salvo) db = { ...dbVazio(), ...salvo };
+  else semear();
+  console.log(`Dados em: ${banco ? `Postgres (${banco.endpoint() ? new URL(banco.endpoint()).host : 'neon'})` : CFG.arquivoDb}`);
 }
 function semear() {
   db = dbVazio();
@@ -279,7 +281,7 @@ function paginar(lista, q) {
 }
 
 // --- saúde e utilidades
-rota('GET', '/api/v1/health', () => ({ status: 'ok', hoje: hojeISO(), versao: '1.0.0' }), { publica: true });
+rota('GET', '/api/v1/health', () => ({ status: 'ok', hoje: hojeISO(), versao: '1.1.0', armazenamento: banco ? 'postgres' : 'arquivo' }), { publica: true });
 rota('POST', '/api/v1/utils/validar-linha-digitavel', ({ body }) => B.validarLinhaDigitavel(body.linha_digitavel || ''));
 
 // --- condomínios
@@ -650,11 +652,25 @@ const servidor = http.createServer(async (req, res) => {
   }
 });
 
-carregar();
-rodarVencimentos();
-setInterval(rodarVencimentos, 60 * 1000);
-servidor.listen(CFG.porta, () => {
-  console.log(`\nERP Fake de Boletos rodando em http://localhost:${CFG.porta}`);
-  console.log(`Painel:   http://localhost:${CFG.porta}/`);
-  console.log(`API:      http://localhost:${CFG.porta}/api/v1  (Authorization: Bearer ${CFG.apiKey})\n`);
+// Desligando (deploy, Render dormindo): espera a última gravação no Postgres
+for (const sinal of ['SIGTERM', 'SIGINT']) {
+  process.once(sinal, async () => {
+    servidor.close();
+    if (banco) await Promise.race([banco.descarregar(), espera(8000)]);
+    process.exit(0);
+  });
+}
+
+carregar().then(() => {
+  rodarVencimentos();
+  setInterval(rodarVencimentos, 60 * 1000);
+  servidor.listen(CFG.porta, () => {
+    console.log(`\nERP Fake de Boletos rodando em http://localhost:${CFG.porta}`);
+    console.log(`Painel:   http://localhost:${CFG.porta}/`);
+    console.log(`API:      http://localhost:${CFG.porta}/api/v1\n`);
+  });
+}).catch((e) => {
+  // Sem os dados salvos o ERP não sobe: melhor falhar do que recriar o exemplo e sobrescrever o que estava guardado
+  console.error('Não consegui carregar os dados:', e.message);
+  process.exit(1);
 });

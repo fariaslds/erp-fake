@@ -32,6 +32,7 @@ Copie `.env.example` para `.env`:
 | `TAXA_ERRO` | `0` | Fração das chamadas que devolvem 500 (ex.: `0.1` = 10%) |
 | `URL_PUBLICA` | — | Base usada em `url_boleto` (ex.: URL do ngrok) |
 | `BANCO_CODIGO` | `999` | Código do banco no boleto |
+| `DATABASE_URL` | — | Postgres do Neon: guarda os dados fora do servidor (sobrevivem a reinício e deploy) |
 
 ### Deploy no Render (sem túnel)
 
@@ -39,7 +40,7 @@ Copie `.env.example` para `.env`:
 2. No Render: **New → Blueprint** e escolha o repositório. O `render.yaml` cria o serviço e gera `ERP_API_KEY` e `PAINEL_SENHA` aleatórias (veja em *Environment*).
 3. O painel pede usuário `admin` e a `PAINEL_SENHA`. A página do boleto e `/api/v1/health` seguem públicas.
 
-`url_boleto` sai com `https://` sozinho. No plano free o serviço dorme após 15 min sem acesso (a 1ª chamada demora ~1 min) e os dados voltam ao exemplo a cada reinício. Para manter os dados, use um plano pago com disco e aponte `DB_PATH=/var/data/db.json`.
+`url_boleto` sai com `https://` sozinho. No plano free o serviço dorme após 15 min sem acesso (a 1ª chamada demora ~1 min) e o disco é apagado a cada reinício: defina `DATABASE_URL` com um Postgres grátis do Neon para os dados não se perderem. `GET /api/v1/health` mostra `armazenamento: "postgres"` quando está ativo. Se o banco estiver fora do ar, o ERP não sobe (em vez de recriar o exemplo por cima dos seus dados).
 
 ## Autenticação
 

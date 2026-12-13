@@ -16,3 +16,6 @@ services:
         value: admin
       - key: BANCO_CODIGO
         value: "999"
+      # Postgres do Neon (connection string). Sem ela os dados voltam ao exemplo a cada reinício.
+      - key: DATABASE_URL
+        sync: false
