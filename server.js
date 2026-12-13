@@ -290,6 +290,26 @@ rota('POST', '/api/v1/condominios', ({ body }) => {
   return [201, c];
 });
 rota('GET', '/api/v1/condominios/:id', ({ p }) => achar('condominios', p.id));
+rota('PATCH', '/api/v1/condominios/:id', ({ p, body }) => {
+  const c = achar('condominios', p.id);
+  if (body.nome !== undefined && !String(body.nome).trim()) throw new Erro(422, 'validacao', 'Campo "nome" não pode ficar vazio');
+  for (const k of ['nome', 'cnpj', 'cidade', 'uf', 'external_id']) if (body[k] !== undefined) c[k] = body[k] === '' ? null : body[k];
+  if (c.cnpj) c.cnpj = String(c.cnpj).replace(/\D/g, '');
+  c.updated_at = agoraISO();
+  salvar();
+  return c;
+});
+// Exclusão: com boletos, exige ?forcar=true (apaga os boletos juntos, sem webhook).
+rota('DELETE', '/api/v1/condominios/:id', ({ p, q }) => {
+  const c = achar('condominios', p.id);
+  const qtd = db.boletos.filter((b) => b.condominio_id === c.id).length;
+  if (qtd && q.get('forcar') !== 'true') throw new Erro(409, 'tem_boletos', `O condomínio tem ${qtd} boleto(s). Envie ?forcar=true para apagar junto`);
+  db.boletos = db.boletos.filter((b) => b.condominio_id !== c.id);
+  db.unidades = db.unidades.filter((u) => u.condominio_id !== c.id);
+  db.condominios = db.condominios.filter((x) => x !== c);
+  salvar();
+  return [204, null];
+});
 
 // --- unidades
 rota('GET', '/api/v1/condominios/:id/unidades', ({ p, q }) => {
@@ -302,7 +322,54 @@ rota('POST', '/api/v1/condominios/:id/unidades', ({ p, body }) => {
   salvar();
   return [201, u];
 });
+// Gera vários apartamentos: blocos × andares × aptos por andar (número = andar + sequência, ex.: 101, 102, 201...).
+rota('POST', '/api/v1/condominios/:id/unidades/lote', ({ p, body }) => {
+  const c = achar('condominios', p.id);
+  const blocos = [].concat(body.blocos ?? []).map((b) => String(b).trim()).filter(Boolean);
+  const andares = Number(body.andares), porAndar = Number(body.aptos_por_andar), inicio = Number(body.andar_inicial ?? 1);
+  const erros = [];
+  if (!(Number.isInteger(andares) && andares >= 1 && andares <= 50)) erros.push('andares deve ser um inteiro de 1 a 50');
+  if (!(Number.isInteger(porAndar) && porAndar >= 1 && porAndar <= 20)) erros.push('aptos_por_andar deve ser um inteiro de 1 a 20');
+  if (!(Number.isInteger(inicio) && inicio >= 0)) erros.push('andar_inicial deve ser um inteiro >= 0');
+  if (erros.length) throw new Erro(422, 'validacao', 'Dados inválidos', erros);
+  const lista = blocos.length ? blocos : [null];
+  if (lista.length * andares * porAndar > 1000) throw new Erro(422, 'validacao', 'Máximo de 1000 unidades por vez');
+  const existe = new Set(db.unidades.filter((u) => u.condominio_id === c.id).map((u) => `${u.bloco || ''}|${u.numero}`));
+  const criadas = [], ignoradas = [];
+  for (const bloco of lista) for (let a = inicio; a < inicio + andares; a++) for (let n = 1; n <= porAndar; n++) {
+    const numero = String(a * 100 + n);
+    if (existe.has(`${bloco || ''}|${numero}`)) { ignoradas.push((bloco ? `${bloco}-` : '') + numero); continue; }
+    criadas.push(criarUnidade(c.id, { bloco, numero, responsavel: { nome: `Morador ${bloco ? bloco + '-' : ''}${numero}` } }));
+  }
+  salvar();
+  return [201, { quantidade: criadas.length, ignoradas, dados: criadas }];
+});
 rota('GET', '/api/v1/unidades/:id', ({ p }) => achar('unidades', p.id));
+rota('PATCH', '/api/v1/unidades/:id', ({ p, body }) => {
+  const u = achar('unidades', p.id);
+  if (body.numero !== undefined && !String(body.numero).trim()) throw new Erro(422, 'validacao', 'Campo "numero" não pode ficar vazio');
+  if (body.bloco !== undefined) u.bloco = body.bloco || null;
+  if (body.numero !== undefined) u.numero = String(body.numero);
+  if (body.fracao_ideal !== undefined) u.fracao_ideal = body.fracao_ideal === null || body.fracao_ideal === '' ? null : Number(body.fracao_ideal);
+  if (body.external_id !== undefined) u.external_id = body.external_id || null;
+  if (body.responsavel) {
+    for (const k of ['nome', 'email', 'telefone']) if (body.responsavel[k] !== undefined) u.responsavel[k] = body.responsavel[k] || null;
+    if (body.responsavel.cpf) u.responsavel.cpf = String(body.responsavel.cpf).replace(/\D/g, '');
+    if (!u.responsavel.nome) u.responsavel.nome = 'Responsável não informado';
+  }
+  u.updated_at = agoraISO();
+  salvar();
+  return u;
+});
+rota('DELETE', '/api/v1/unidades/:id', ({ p, q }) => {
+  const u = achar('unidades', p.id);
+  const qtd = db.boletos.filter((b) => b.unidade_id === u.id).length;
+  if (qtd && q.get('forcar') !== 'true') throw new Erro(409, 'tem_boletos', `A unidade tem ${qtd} boleto(s). Envie ?forcar=true para apagar junto`);
+  db.boletos = db.boletos.filter((b) => b.unidade_id !== u.id);
+  db.unidades = db.unidades.filter((x) => x !== u);
+  salvar();
+  return [204, null];
+});
 
 // --- boletos
 rota('GET', '/api/v1/boletos', ({ q }) => {
