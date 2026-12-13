@@ -1,0 +1,18 @@
+# Blueprint do Render: https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: erp-fake
+    runtime: node
+    plan: free            # free dorme após 15 min sem acesso e perde os dados ao reiniciar
+    buildCommand: "true"  # sem dependências
+    startCommand: node server.js
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: ERP_API_KEY
+        generateValue: true
+      - key: PAINEL_SENHA
+        generateValue: true
+      - key: PAINEL_USUARIO
+        value: admin
+      - key: BANCO_CODIGO
+        value: "999"
